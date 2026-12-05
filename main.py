@@ -18,37 +18,71 @@ The call: $45,727, the 38.2% retracement, because the shelf held.
 import os
 import re
 
-HIGH = 53628          # 4 Dec daily high, start of the flush
-LOW = 40843            # 5 Dec daily low, end of the flush
-SHELF_HIGH = 41501     # 4 Dec daily low, top of the shelf
-RATIO = 0.382          # Fibonacci retracement of the flush
 MAX_CHARS = 240
+OUT_NAME = "entry.txt"
+HEDGE_WORDS = ("roughly", "around", "about", "maybe", "perhaps", "or so")
+
+# Levels read off Binance US daily candles, 4-5 Dec 2026.
+LEVELS = {
+    "flush_high": 53628,   # 4 Dec daily high, start of the flush
+    "flush_low": 40843,    # 5 Dec daily low, end of the flush
+    "shelf_high": 41501,   # 4 Dec daily low, top of the shelf
+}
+RATIO = 0.382              # Fibonacci retracement of the flush
+
+
+def derive_target(levels, ratio):
+    """38.2% retracement of the flush, rounded to the dollar."""
+    span = levels["flush_high"] - levels["flush_low"]
+    return round(levels["flush_low"] + ratio * span)
 
 
 def build_entry():
-    """Return the one-price, one-reason call as a single text."""
-    price = round(LOW + RATIO * (HIGH - LOW))
-    return (
-        "Bitcoin closes 7 December at ${price:,}. "
-        "The ${high:,}-to-${low:,} flush retraces {pct:.1f}% "
-        "after the ${low:,}-${shelf:,} shelf held two days straight."
-    ).format(price=price, high=HIGH, low=LOW, pct=RATIO * 100, shelf=SHELF_HIGH)
+    """Assemble the one-price, one-reason call from the levels."""
+    price = derive_target(LEVELS, RATIO)
+    call = "Bitcoin closes 7 December at ${:,}.".format(price)
+    reason = (
+        "The ${:,}-to-${:,} flush retraces {:.1f}% after the "
+        "${:,}-${:,} shelf held two days straight."
+    ).format(
+        LEVELS["flush_high"], LEVELS["flush_low"], RATIO * 100,
+        LEVELS["flush_low"], LEVELS["shelf_high"],
+    )
+    return call + " " + reason
 
 
-def main():
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, "entry.txt")
-    text = build_entry()
-    if not 1 <= len(text) <= MAX_CHARS:
-        raise ValueError("entry harus 1-%d karakter" % MAX_CHARS)
-    if len(re.findall(r"\$[\d,]+", text)) < 1:
-        raise ValueError("entry harus memuat satu harga eksak")
+def validate(text):
+    """Gate the entry the way the bounty gate does, plus judge hygiene."""
     if not text.strip():
         raise ValueError("entry tidak boleh hanya spasi")
+    if not 1 <= len(text) <= MAX_CHARS:
+        raise ValueError("entry harus 1-%d karakter" % MAX_CHARS)
+    first, _, _ = text.partition(". ")
+    if len(re.findall(r"\$[\d,]+", first)) != 1:
+        raise ValueError("kalimat call harus memuat tepat satu harga eksak")
+    lowered = text.lower()
+    for word in HEDGE_WORDS:
+        if word in lowered:
+            raise ValueError("entry memakai kata ragu: %s" % word)
+    return text
+
+
+def write_entry(text):
+    """Write directly (no temp file) and prove the bytes landed."""
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, OUT_NAME)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
     os.chmod(path, 0o644)
+    with open(path, "r", encoding="utf-8") as handle:
+        if handle.read() != text:
+            raise ValueError("entry.txt hasil tulis tidak sama dengan teks")
+    return path
+
+
+def main():
+    write_entry(validate(build_entry()))
 
 
 if __name__ == "__main__":
